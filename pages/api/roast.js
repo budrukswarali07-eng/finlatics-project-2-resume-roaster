@@ -1,7 +1,30 @@
+// Add near the top of pages/api/roast.js
+const rateLimitMap = new Map();
+const RATE_LIMIT_WINDOW_MS = 60 * 1000; // 1 minute
+const MAX_REQUESTS_PER_WINDOW = 5;
+
+function isRateLimited(ip) {
+  const now = Date.now();
+  const record = rateLimitMap.get(ip) || { count: 0, startTime: now };
+
+  if (now - record.startTime > RATE_LIMIT_WINDOW_MS) {
+    rateLimitMap.set(ip, { count: 1, startTime: now });
+    return false;
+  }
+
+  if (record.count >= MAX_REQUESTS_PER_WINDOW) {
+    return true;
+  }
+
+  record.count += 1;
+  rateLimitMap.set(ip, record);
+  return false;
+}
+
 import { getServerSession } from 'next-auth/next';
 import { authOptions } from './auth/[...nextauth]';
 import prisma from '../../lib/db';
-import { generateResumeRoast } from '../../lib/claude';
+import { generateResumeRoast } from '../../lib/groq';
 
 export default async function handler(req, res) {
   if (req.method === 'GET') {
@@ -33,6 +56,10 @@ export default async function handler(req, res) {
   }
 
   if (req.method === 'POST') {
+    const clientIp = req.headers['x-forwarded-for']?.split(',')[0] || req.socket.remoteAddress || 'unknown';
+if (isRateLimited(clientIp)) {
+  return res.status(429).json({ error: 'Too many requests. Please wait a minute before roasting again.' });
+}
     try {
       const session = await getServerSession(req, res, authOptions);
       const { resumeText, fileName, targetRole, roastLevel } = req.body;
